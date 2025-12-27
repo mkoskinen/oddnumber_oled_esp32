@@ -5,11 +5,17 @@
 #define SCREEN_WIDTH 128
 #define SCREEN_HEIGHT 64
 #define OLED_RESET -1
+#define I2C_ADDRESS 0x3C
 
 // Yellow zone: rows 0-15 (16 pixels)
 // Blue zone: rows 16-63 (48 pixels)
 
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+
+// Scroll behavior constants
+const int SCROLL_PAUSE_FRAMES = 30;
+const int SCROLL_PAUSE_TOTAL = 60;
+const int MARQUEE_GAP = 40;
 
 // Version info
 const char* VERSION = "0.1.0";
@@ -27,12 +33,11 @@ const int MAX_DIGITS_ON_SCREEN = 10;  // 128px / 12px per char at size 2
 const unsigned long INTERVAL_FAST = 0;
 const unsigned long INTERVAL_MEDIUM = 1500;
 const unsigned long INTERVAL_SLOW = 5000;
-unsigned long currentInterval = INTERVAL_FAST;
 
 // Scrolling state - independent timers and speeds (ms per pixel)
-int numberScrollPos = 0;
-int infoScrollPos = 0;
-int titleScrollPos = 0;
+unsigned int numberScrollPos = 0;
+unsigned int infoScrollPos = 0;
+unsigned int titleScrollPos = 0;
 
 unsigned long lastNumberScrollTime = 0;
 unsigned long lastInfoScrollTime = 0;
@@ -49,10 +54,26 @@ unsigned long lastRateUpdate = 0;
 unsigned long displayedRate = 0;
 const unsigned long RATE_UPDATE_INTERVAL = 1000;  // Update rate every second
 
+// Status display alternation
+bool showUptime = false;
+unsigned long lastStatusToggle = 0;
+const unsigned long STATUS_TOGGLE_INTERVAL = 10000;
+
 // String buffers
 char numberBuffer[24];
 char titleBuffer[48];
 char rateBuffer[24];
+char uptimeBuffer[16];
+
+int countDigits(unsigned long long n) {
+  if (n == 0) return 1;
+  int count = 0;
+  while (n > 0) {
+    count++;
+    n /= 10;
+  }
+  return count;
+}
 
 void numberToString(unsigned long long n, char* buf) {
   if (n == 0) {
@@ -60,12 +81,7 @@ void numberToString(unsigned long long n, char* buf) {
     buf[1] = '\0';
     return;
   }
-  int i = 0;
-  unsigned long long temp = n;
-  while (temp > 0) {
-    i++;
-    temp /= 10;
-  }
+  int i = countDigits(n);
   buf[i] = '\0';
   while (n > 0) {
     buf[--i] = '0' + (n % 10);
@@ -83,34 +99,47 @@ void formatRate(unsigned long rate, char* buf) {
   }
 }
 
+void formatUptime(unsigned long ms, char* buf) {
+  unsigned long secs = ms / 1000;
+  unsigned long mins = secs / 60;
+  unsigned long hours = mins / 60;
+  unsigned long days = hours / 24;
+
+  if (days > 0) {
+    snprintf(buf, 16, "%lud %luh", days, hours % 24);
+  } else if (hours > 0) {
+    snprintf(buf, 16, "%luh %lum", hours, mins % 60);
+  } else if (mins > 0) {
+    snprintf(buf, 16, "%lum %lus", mins, secs % 60);
+  } else {
+    snprintf(buf, 16, "%lus", secs);
+  }
+}
+
 // Right-aligned scroll for numbers (least significant digits always visible)
-void drawRightAlignedScroll(const char* text, int y, int textSize, int scrollPos) {
+void drawRightAlignedScroll(const char* text, int y, int textSize, unsigned int scrollPos) {
   display.setTextSize(textSize);
   int charWidth = 6 * textSize;
   int textLen = strlen(text);
   int textPixelWidth = textLen * charWidth;
 
   if (textPixelWidth <= SCREEN_WIDTH) {
-    // Fits on screen, right-align
     display.setCursor(SCREEN_WIDTH - textPixelWidth, y);
     display.print(text);
   } else {
-    // Text too long, scroll to reveal left portion
-    // Start with right side visible, scroll left to show more
     int overflow = textPixelWidth - SCREEN_WIDTH;
     int maxScroll = overflow + charWidth;
-    int currentScroll = scrollPos % (maxScroll + 60);
+    int currentScroll = scrollPos % (maxScroll + SCROLL_PAUSE_TOTAL);
     int offset = 0;
 
-    if (currentScroll < 30) {
-      offset = 0;  // Pause showing right side
-    } else if (currentScroll < 30 + maxScroll) {
-      offset = currentScroll - 30;  // Scroll to show left
+    if (currentScroll < SCROLL_PAUSE_FRAMES) {
+      offset = 0;
+    } else if (currentScroll < SCROLL_PAUSE_FRAMES + maxScroll) {
+      offset = currentScroll - SCROLL_PAUSE_FRAMES;
     } else {
-      offset = maxScroll;  // Pause showing left side
+      offset = maxScroll;
     }
 
-    // Position so right edge aligns with screen right, then shift by offset
     int xPos = SCREEN_WIDTH - textPixelWidth + offset;
     display.setCursor(xPos, y);
     display.print(text);
@@ -118,28 +147,24 @@ void drawRightAlignedScroll(const char* text, int y, int textSize, int scrollPos
 }
 
 // Continuous marquee scroll - loops seamlessly
-void drawMarqueeText(const char* text, int y, int textSize, int scrollPos) {
+void drawMarqueeText(const char* text, int y, int textSize, unsigned int scrollPos) {
   display.setTextSize(textSize);
   int charWidth = 6 * textSize;
   int textLen = strlen(text);
   int textPixelWidth = textLen * charWidth;
-  int gap = 40;  // Gap between end and start
-  int totalWidth = textPixelWidth + gap;
+  int totalWidth = textPixelWidth + MARQUEE_GAP;
 
   int offset = scrollPos % totalWidth;
-
-  // Draw text scrolling left
   int xPos = SCREEN_WIDTH - offset;
+
   display.setCursor(xPos, y);
   display.print(text);
-
-  // Draw second copy for seamless wrap
   display.setCursor(xPos + totalWidth, y);
   display.print(text);
 }
 
 void setup() {
-  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);
+  display.begin(SSD1306_SWITCHCAPVCC, I2C_ADDRESS);
   display.setTextColor(SSD1306_WHITE);
   display.setTextWrap(false);  // Prevent auto-wrapping
   display.clearDisplay();
@@ -186,14 +211,15 @@ void loop() {
     lastRateUpdate = now;
   }
 
-  // Determine update interval based on number size
-  int digitCount = 0;
-  unsigned long long temp = maxOddNumber;
-  while (temp > 0) {
-    digitCount++;
-    temp /= 10;
+  // Toggle status display
+  if (now - lastStatusToggle >= STATUS_TOGGLE_INTERVAL) {
+    showUptime = !showUptime;
+    lastStatusToggle = now;
   }
-  if (digitCount == 0) digitCount = 1;
+
+  // Determine update interval based on number size
+  int digitCount = countDigits(maxOddNumber);
+  unsigned long currentInterval;
 
   if (maxOddNumber < THRESHOLD_MEDIUM) {
     currentInterval = INTERVAL_FAST;
@@ -218,13 +244,19 @@ void loop() {
 
   // === BLUE ZONE (below pixel 16) ===
 
-  // Searching status with rate
+  // Status - alternates between rate and uptime
   display.setCursor(0, 18);
   display.setTextSize(1);
-  formatRate(displayedRate, rateBuffer);
-  display.print("Searching (");
-  display.print(rateBuffer);
-  display.print(")");
+  if (showUptime) {
+    formatUptime(now, uptimeBuffer);
+    display.print("Up ");
+    display.print(uptimeBuffer);
+  } else {
+    formatRate(displayedRate, rateBuffer);
+    display.print("Searching (");
+    display.print(rateBuffer);
+    display.print(")");
+  }
 
   // Current maximum odd number found
   numberToString(displayedNumber, numberBuffer);
