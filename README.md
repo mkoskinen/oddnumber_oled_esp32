@@ -2,7 +2,7 @@
 
 An ESP32 test project for "Ideaspark ESP-VROOM-32" (microusb + OLED) that searches for the greatest odd number.
 
-This is a recreation of from an old project by Jaakko Väyrynen (https://github.com/hcjake) on HP Alpha servers that searched for the greatest odd number. 
+This is a recreation from an old project by Jaakko Väyrynen (https://github.com/hcjake) on HP Alpha servers that searched for the greatest odd number. 
 
 ## Hardware
 
@@ -76,9 +76,9 @@ Log out and back in for the change to take effect.
 +----------------------------+
 | Greatest Odd Number Search | <- YELLOW (scrolling marquee)
 +----------------------------+
-| Searching...               |
+| Searching (1.2M/s)         | <- Rate display
 |                            |
-|      123456789             | <- Current number (scrolls when long)
+|            123456789       | <- Current number (right-aligned, scrolls)
 |                            |
 |----------------------------|
 | Info text scrolling...     | <- BLUE (scrolling marquee)
@@ -91,8 +91,9 @@ Edit the constants at the top of the `.ino` file:
 
 - `VERSION` - Version string shown in title
 - `INFOTEXT` - Text scrolling at the bottom
-- `DISPLAY_INTERVAL` - How often the number updates (ms)
-- `*_SCROLL_SPEED` - Independent scroll speeds for each text element (lower = faster)
+- `BATCH_TIME_MS` - Time spent checking numbers per frame (ms)
+- `INTERVAL_*` - How often the displayed number updates based on size
+- `*_SCROLL_SPEED` - Scroll speeds for each text element (lower = faster)
 
 ## License
 

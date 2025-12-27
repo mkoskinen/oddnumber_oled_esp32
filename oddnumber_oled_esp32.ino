@@ -42,9 +42,17 @@ const unsigned long NUMBER_SCROLL_SPEED = 150;  // ms per pixel (slowest)
 const unsigned long INFO_SCROLL_SPEED = 80;     // ms per pixel (fastest)
 const unsigned long TITLE_SCROLL_SPEED = 120;   // ms per pixel
 
+// Performance measurement
+const unsigned long BATCH_TIME_MS = 20;  // Time to spend checking per frame
+unsigned long long numbersChecked = 0;
+unsigned long lastRateUpdate = 0;
+unsigned long displayedRate = 0;
+const unsigned long RATE_UPDATE_INTERVAL = 1000;  // Update rate every second
+
 // String buffers
 char numberBuffer[24];
 char titleBuffer[48];
+char rateBuffer[24];
 
 void numberToString(unsigned long long n, char* buf) {
   if (n == 0) {
@@ -62,6 +70,16 @@ void numberToString(unsigned long long n, char* buf) {
   while (n > 0) {
     buf[--i] = '0' + (n % 10);
     n /= 10;
+  }
+}
+
+void formatRate(unsigned long rate, char* buf) {
+  if (rate >= 1000000) {
+    snprintf(buf, 24, "%lu.%luM/s", rate / 1000000, (rate % 1000000) / 100000);
+  } else if (rate >= 1000) {
+    snprintf(buf, 24, "%lu.%luK/s", rate / 1000, (rate % 1000) / 100);
+  } else {
+    snprintf(buf, 24, "%lu/s", rate);
   }
 }
 
@@ -127,6 +145,9 @@ void setup() {
   display.clearDisplay();
   display.display();
   delay(500);
+
+  // Prepare static title string
+  snprintf(titleBuffer, sizeof(titleBuffer), "Greatest Odd Number Search v%s", VERSION);
 }
 
 void loop() {
@@ -146,11 +167,23 @@ void loop() {
     lastTitleScrollTime = now;
   }
 
-  // Check current number
-  currentNumber++;
-  if (currentNumber % 2 != 0) {
-    // Odd number found, update maximum
-    maxOddNumber = currentNumber;
+  // Time-based batch checking
+  unsigned long batchStart = now;
+  unsigned long long batchCount = 0;
+  while (millis() - batchStart < BATCH_TIME_MS) {
+    currentNumber++;
+    if (currentNumber % 2 != 0) {
+      maxOddNumber = currentNumber;
+    }
+    batchCount++;
+  }
+  numbersChecked += batchCount;
+
+  // Update rate display every second
+  if (now - lastRateUpdate >= RATE_UPDATE_INTERVAL) {
+    displayedRate = numbersChecked;
+    numbersChecked = 0;
+    lastRateUpdate = now;
   }
 
   // Determine update interval based on number size
@@ -181,21 +214,17 @@ void loop() {
   display.clearDisplay();
 
   // === YELLOW ZONE (top 16 pixels) ===
-  snprintf(titleBuffer, sizeof(titleBuffer), "Greatest Odd Number Search v%s", VERSION);
   drawMarqueeText(titleBuffer, 4, 1, titleScrollPos);
 
   // === BLUE ZONE (below pixel 16) ===
 
-  // Searching status with interval indicator
+  // Searching status with rate
   display.setCursor(0, 18);
   display.setTextSize(1);
-  if (currentInterval == INTERVAL_FAST) {
-    display.print("Searching...");
-  } else if (currentInterval == INTERVAL_MEDIUM) {
-    display.print("Searching... (1.5s)");
-  } else {
-    display.print("Searching... (5s)");
-  }
+  formatRate(displayedRate, rateBuffer);
+  display.print("Searching (");
+  display.print(rateBuffer);
+  display.print(")");
 
   // Current maximum odd number found
   numberToString(displayedNumber, numberBuffer);
