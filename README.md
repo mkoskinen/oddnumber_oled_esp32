@@ -1,5 +1,7 @@
 # Greatest Odd Number Search
 
+![Greatest Odd Number Search](assets/picture1.jpg)
+
 An ESP32 test project for "Ideaspark ESP-VROOM-32" (microusb + OLED) that searches for the greatest odd number.
 
 This is a recreation from an old project by Jaakko Väyrynen (https://github.com/hcjake) on HP Alpha servers that searched for the greatest odd number. 
